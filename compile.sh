@@ -1,0 +1,394 @@
+#!/usr/bin/env bash
+
+export TZ="Africa/Lagos"
+
+# ==============================================================================
+# DEPENDENCY CHECK
+# ==============================================================================
+
+for tool in curl jq openssl git bc flex bison rsync zip unzip; do
+  command -v "$tool" >/dev/null 2>&1 || echo "⚠️ Warning: $tool is not installed"
+done
+
+if ! command -v repo >/dev/null 2>&1; then
+  echo "⚠️ 'repo' not found on PATH — expected to be preinstalled in build image."
+  echo "Probably you have to pause and install it manually before continuing."
+fi
+
+
+free -h
+
+
+
+# ==============================================================================
+# NOTIFICATION & CREDENTIAL SETUP
+# ==============================================================================
+if [ -f "$(pwd)/.secrets.env" ]; then
+  source "$(pwd)/.secrets.env"
+  echo "✅ Loaded Telegram credentials"
+else
+  echo "⚠️ Telegram credentials file not found — notifications will be disabled."
+fi
+
+tg_send() {
+  local msg="$1"
+  if [ -n "${TELEGRAM_BOT_TOKEN}" ] && [ -n "${TELEGRAM_CHAT_ID}" ]; then
+    curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      -d "chat_id=${TELEGRAM_CHAT_ID}" \
+      -d "parse_mode=Markdown" \
+      --data-urlencode "text=${msg}" >/dev/null 2>&1 || true
+  fi
+}
+
+# Build Defaults
+export ROM_NAME="${ROM_NAME:-DerpFest}"
+export DEVICE="${DEVICE:-violet}"
+export BUILD_TYPE="${BUILD_TYPE:-user}"
+ASSET_URL="https://gist.githubusercontent.com/Justadeayo/d6543288b98712e5944bb6dec36d2091/raw/4c08760bc151daccc24db8f6a576c43d02a1fa36/keys.json"
+JSON_KEY="violet"
+PRIV_DIR="vendor/lineage-priv/keys"
+KEY_FP_EXPECTED="6B:E0:C5:88:6C:C1:FD:B7:52:48:8A:4F:4A:B6:C3:C1:AA:A7:23:27:20:65:9A:2F:38:59:9B:2D:B4:5C:89:F6"
+
+REPO_MANIFEST_URL="https://github.com/DerpFest-AOSP/android_manifest"
+REPO_MANIFEST_BRANCH="17"
+MANIFEST_LOCAL_REPO="https://github.com/Justadeayo/Manifest.git"
+MANIFEST_LOCAL_BRANCH="${MANIFEST_LOCAL_BRANCH:-main}"
+
+OUT_DIR="out/target/product/${DEVICE}"
+JOBS=$(nproc 2>/dev/null || echo 4)
+SM="Default"
+START_TIME="$(date +%s)"
+
+get_wat_time() {
+  TZ="Africa/Lagos" date +'%Y-%m-%d %H:%M:%S WAT'
+}
+
+
+
+
+# ==============================================================================
+# SECURE ERROR TRAP
+# ==============================================================================
+cleanup() {
+  local exit_code=$?
+  if [ "$exit_code" -ne 0 ]; then
+    echo "❌ Script aborted with exit code ${exit_code}."
+    tg_send "🚨 *Build Failed!*
+📱 *Device:* \`${DEVICE}\`
+📦 *ROM:* \`${ROM_NAME}\` (Android 17)
+⚠️ *Exit Code:* \`${exit_code}\`
+⏰ *Failed at:* $(get_wat_time)"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+
+
+
+# ==============================================================================
+# STEP EXECUTION WRAPPER
+# ==============================================================================
+run_step() {
+  local step_name="$1"
+  shift
+  echo "--> Executing: ${step_name}..."
+  tg_send "▶️ *${step_name}*
+⏰ $(get_wat_time)"
+  if ! "$@"; then
+    echo "❌ Step failed: ${step_name}"
+    tg_send "❌ *Step Failed:* ${step_name}
+⏰ $(get_wat_time)"
+    exit 1
+  fi
+  tg_send "✅ *${step_name}* — done
+⏰ $(get_wat_time)"
+}
+
+echo "========================================="
+echo " Starting $ROM_NAME (Android 17) Build for $DEVICE "
+echo "========================================="
+tg_send "🚀 *Build Started!*
+📱 *Device:* \`${DEVICE}\`
+📦 *ROM:* \`${ROM_NAME}\` (Android 17)
+⏰ *Started at:* $(get_wat_time)"
+
+
+
+
+# ==============================================================================
+# 1. SOURCE SYNC
+# ==============================================================================
+run_step "Initializing Repository" repo init -u "${REPO_MANIFEST_URL}" -b "${REPO_MANIFEST_BRANCH}" --git-lfs --depth=1
+
+rm -rf .repo/local_manifests
+
+
+echo "--> Fetching local device manifests..."
+git clone --depth=1 -b "${MANIFEST_LOCAL_BRANCH}" "${MANIFEST_LOCAL_REPO}" .repo/local_manifests
+
+run_step "Syncing Sources" repo sync -c --force-sync --force-remove-dirty --no-tags --no-clone-bundle --prune -j"${JOBS}"
+
+
+
+
+# ==============================================================================
+# RELEASE KEYS CHECK AND AUTHORISE
+# ==============================================================================
+
+key_fingerprint() {
+  openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2
+}
+
+own_keys_ok() {
+  [ -f "${PRIV_DIR}/releasekey.pk8" ] \
+    && [ "$(key_fingerprint "${PRIV_DIR}/releasekey.x509.pem")" = "${KEY_FP_EXPECTED}" ]
+}
+
+load_keys() {
+  local pass tmp
+
+  pass="${KEY_PASS}"
+
+  if [ -z "${pass}" ]; then
+    echo "⚠️ No key passphrase available (KEY_PASS unset)."
+    return 1
+  fi
+
+  tmp="$(mktemp)"
+  if ! curl -fsSL "${ASSET_URL}" 2>/dev/null \
+    | jq -er --arg k "${JSON_KEY}" '.[$k] // empty' 2>/dev/null \
+    | base64 -d > "${tmp}" 2>/dev/null || [ ! -s "${tmp}" ]; then
+    rm -f "${tmp}"
+    echo "⚠️ Could not fetch or decode '${JSON_KEY}' from the gist."
+    return 1
+  fi
+
+  mkdir -p "${PRIV_DIR}"
+  if ! KEY_PASS="${pass}" openssl enc -d -aes-256-cbc -pbkdf2 -pass env:KEY_PASS -in "${tmp}" 2>/dev/null \
+    | tar -xzC "${PRIV_DIR}" 2>/dev/null; then
+    rm -f "${tmp}"
+    echo "⚠️ Decryption failed. Wrong passphrase or corrupted key archive."
+    return 1
+  fi
+  rm -f "${tmp}"
+
+  find "${PRIV_DIR}" -mindepth 2 -type f -exec mv -t "${PRIV_DIR}" {} + 2>/dev/null || true
+  find "${PRIV_DIR}" -mindepth 1 -type d -empty -delete 2>/dev/null || true
+
+  if own_keys_ok; then
+    return 0
+  fi
+  echo "⚠️ Extracted key fingerprint does not match KEY_FP_EXPECTED."
+  return 1
+}
+
+KEY_SOURCE=""
+echo "--> Checking release keys..."
+if own_keys_ok; then
+  KEY_SOURCE="on disk"
+elif load_keys; then
+  KEY_SOURCE="gist fallback"
+fi
+
+if [ -n "${KEY_SOURCE}" ]; then
+  printf 'PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/lineage-priv/keys/releasekey\n' > "${PRIV_DIR}/keys.mk"
+  echo "✅ Release key verified (${KEY_SOURCE}). Building personal release-signed."
+  tg_send "🔑 *Signing:* personal release key (${KEY_SOURCE}, fingerprint verified)"
+else
+  rm -f "${PRIV_DIR}/keys.mk"
+  echo "⚠️ No verified release key. Building with the test key."
+  tg_send "⚠️ *Release key unavailable.* Building test-signed (not dirty-flash compatible with release builds)."
+fi
+
+
+
+# ==============================================================================
+# 2. CROSS TOOL CHECK 
+# ==============================================================================
+
+CROSS_TOOLS="arm-linux-gnueabi-gcc arm-linux-gnueabi-ld aarch64-linux-gnu-gcc aarch64-linux-gnu-ld aarch64-linux-gnu-elfedit"
+missing_tools() {
+  local t out=""
+  for t in ${CROSS_TOOLS}; do
+    command -v "${t}" >/dev/null 2>&1 || out="${out} ${t}"
+  done
+  echo "${out# }"
+}
+if [ -n "$(missing_tools)" ]; then
+  echo "⚠️ Missing cross tools: $(missing_tools) — attempting install..."
+  sudo apt-get update -qq && sudo apt-get install -y gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu || true
+  if [ -z "$(missing_tools)" ]; then
+    echo "✅ Cross toolchains ready."
+  else
+    echo "⚠️ Still missing: $(missing_tools) — the inline kernel build will fail."
+  fi
+fi
+
+
+
+
+
+
+
+# ==============================================================================
+# 3. BUILD COMPILATION (FORCE WAT TIMESTAMPS & CP2A TARGET)
+# ==============================================================================
+echo "--> Setting up build environment..."
+
+. build/envsetup.sh
+
+lunch "lineage_${DEVICE}-cp2a-user"
+
+make installclean
+
+echo "--> Starting compilation..."
+
+export TZ="Africa/Lagos"
+export LC_ALL="C.UTF-8"
+export R8_MAX_HEAP_SIZE=8192M
+export NINJA_ARGS="-k 0"
+
+
+tg_send "🛠️ *Compilation Started, grab some coffee and hope for the best*
+⏰ $(get_wat_time)"
+
+BUILD_OK=0
+if m derp; then
+  BUILD_OK=1
+fi
+
+END_TIME="$(date +%s)"
+DUR=$(( END_TIME - START_TIME ))
+HOURS=$(( DUR / 3600 ))
+MINS=$(( (DUR % 3600) / 60 ))
+SECS=$(( DUR % 60 ))
+
+BUILD_TIME="${HOURS}h ${MINS}m ${SECS}s"
+
+tg_send "🛠️ *Compilation Finished*
+⏱ *Compile Time:* \`${BUILD_TIME}\`
+📤 Now processing/uploading artifacts...
+⏰ $(get_wat_time)"
+
+
+BUILD_TIME="${BUILD_TIME:-unknown}"
+
+
+
+# ==============================================================================
+# DISPATCH: SOURCEFORGE (ROM, OTA JSON, RECOVERY) + TELEGRAM NOTIFY
+# ==============================================================================
+SF_USER="${SF_USER:-justus-26}"
+SF_PROJECT="${SF_PROJECT:-derp-violet}"
+SF_RECOVERY_DIR="${SF_RECOVERY_DIR:-recovery-derp}"
+SF_KEY="${SF_KEY:-$(pwd)/.ssh/sourceforge_ed25519}"
+
+tg_send_file() {
+  local FILE="$1" CAPTION="$2"
+  [ ! -f "${FILE}" ] && { echo "⚠️ Not found: ${FILE}"; return 1; }
+  [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ] && return 1
+  local SIZE
+  SIZE=$(stat -c %s "${FILE}")
+  if [ "${SIZE}" -gt 52428800 ]; then
+    tg_send "⚠️ \`$(basename "${FILE}")\` is over 50 MB, not sent to Telegram."
+    return 1
+  fi
+  curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+    -F "chat_id=${TELEGRAM_CHAT_ID}" \
+    -F "caption=${CAPTION}" \
+    -F "document=@${FILE}" >/dev/null 2>&1 || true
+}
+
+
+sf_upload() {
+  local FILE="$1" SUB="${2:-}" FNAME DEST_DIR SSH DEST URL CODE i
+  [ -n "${SF_USER:-}" ] || { echo "❌ SF_USER is not set" >&2; return 1; }
+  [ -f "${FILE}" ] || { echo "❌ File not found: ${FILE}" >&2; return 1; }
+
+  FNAME=$(basename "${FILE}")
+  DEST_DIR="${SUB:+$SUB/}"
+  SSH="ssh -i ${SF_KEY} -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30"
+  DEST="${SF_USER},${SF_PROJECT}@frs.sourceforge.net:/home/frs/project/${SF_PROJECT}/${DEST_DIR}"
+
+  for i in 1 2 3 4 5; do
+    rsync -a --partial --timeout=120 --chmod=D755,F644 -e "${SSH}" "${FILE}" "${DEST}" >&2 && break
+    [ "${i}" -eq 5 ] && return 1
+    echo "SourceForge attempt ${i} failed, retrying in 30s..." >&2
+    sleep 30
+  done
+
+  URL="https://sourceforge.net/projects/${SF_PROJECT}/files/${DEST_DIR}${FNAME}/download"
+  CODE=$(curl -sL -r 0-0 -o /dev/null -w '%{http_code}' "${URL}" || true)
+  case "${CODE}" in
+    200|206) ;;
+    *) echo "⚠️ URL check returned HTTP ${CODE} (may just be indexing lag): ${URL}" >&2 ;;
+  esac
+  echo "${URL}"
+}
+
+
+update_ota_json() {
+  local ZIP="$1" URL="$2" JSON="${OUT_DIR}/${DEVICE}.json"
+  [ -f "${JSON}" ] || return 0
+
+  local SIZE
+  SIZE=$(stat -c %s "${ZIP}")
+  jq --arg url "${URL}" --arg id "${ROM_SHA}" --arg fn "$(basename "${ZIP}")" \
+     --argjson size "${SIZE}" --argjson dt "$(date +%s)" '
+    if has("response") then
+      .response[0] += {url:$url, id:$id, filename:$fn, size:$size, datetime:$dt}
+    else
+      . + {url:$url, id:$id, filename:$fn, size:$size, datetime:$dt}
+    end' "${JSON}" > "${JSON}.tmp" && mv "${JSON}.tmp" "${JSON}" \
+    || { rm -f "${JSON}.tmp"; echo "⚠️ Could not update ${DEVICE}.json" >&2; return 1; }
+
+}
+
+BUILD_OK="${BUILD_OK:-0}"
+ROM_ZIP=$(ls -t "${OUT_DIR}"/DerpFest-*.zip 2>/dev/null | head -1 || true)
+ROM_LINK=""
+ROM_SHA=""
+ROM_SIZE="not built"
+RECOVERY_LINK=""
+UPLOAD_RESULTS=""
+
+if [ "${SKIP_UPLOAD:-0}" = "1" ]; then
+  UPLOAD_RESULTS="⏭️ Upload skipped (test build)"
+  echo "--> SKIP_UPLOAD=1, not uploading artifacts."
+elif [ "${BUILD_OK}" -ne 1 ]; then
+  UPLOAD_RESULTS="❌ Build failed. Nothing uploaded."
+elif [ -n "${ROM_ZIP}" ] && [ -f "${ROM_ZIP}" ]; then
+  ROM_SIZE=$(du -h "${ROM_ZIP}" | cut -f1)
+  ROM_SHA=$(sha256sum "${ROM_ZIP}" | cut -d' ' -f1)
+
+  ROM_LINK=$(sf_upload "${ROM_ZIP}" "" || true)
+  if [ -n "${ROM_LINK}" ]; then
+    update_ota_json "${ROM_ZIP}" "${ROM_LINK}"
+    tg_send_file "${OUT_DIR}/${DEVICE}.json" "OTA json"
+  fi
+
+  if [ -f "${OUT_DIR}/recovery.img" ]; then
+    REC_FILE="${OUT_DIR}/derp-recovery-$(date +%Y%m%d).img"
+    cp "${OUT_DIR}/recovery.img" "${REC_FILE}"
+    RECOVERY_LINK=$(sf_upload "${REC_FILE}" "${SF_RECOVERY_DIR}" || true)
+    rm -f "${REC_FILE}"
+  fi
+
+  UPLOAD_RESULTS="📤 *SourceForge (ROM):* ${ROM_LINK:-upload failed}
+🔐 *SHA256:* \`${ROM_SHA}\`"
+else
+  UPLOAD_RESULTS="❌ ROM zip not found in ${OUT_DIR}"
+fi
+
+echo "ROM LINK: ${ROM_LINK}"
+echo "ROM SHA: ${ROM_SHA}"
+
+tg_send "🎉 *Build Finished!*
+📱 *Device:* \`${DEVICE}\`
+📦 *ROM:* \`${ROM_NAME}\` (Android 17)
+⏱ *Compile Time:* \`${BUILD_TIME}\`
+📏 *Size:* \`${ROM_SIZE}\`
+⏰ *Finished at:* $(get_wat_time)
+
+${UPLOAD_RESULTS}
+🧰 *Recovery (SourceForge):* ${RECOVERY_LINK:-not uploaded}"
