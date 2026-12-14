@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # ==============================================================================
-# notify.sh — NOTIFICATION & CREDENTIAL SETUP, STEP/CLEANUP WRAPPERS, DISPLAY
+# notify.sh — CREDENTIALS, TELEGRAM MESSAGE HELPERS, ERROR TRAP, STEP WRAPPER
 # ==============================================================================
 
 if [ -f "$(pwd)/.secrets.env" ]; then
@@ -10,19 +10,35 @@ if [ -f "$(pwd)/.secrets.env" ]; then
 else
   echo "⚠️ Telegram credentials file not found — notifications will be disabled."
 fi
-
-tg_send() {
-  local msg="$1"
-  if [ -n "${TELEGRAM_BOT_TOKEN}" ] && [ -n "${TELEGRAM_CHAT_ID}" ]; then
-    curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-      -d "chat_id=${TELEGRAM_CHAT_ID}" \
-      -d "parse_mode=Markdown" \
-      --data-urlencode "text=${msg}" >/dev/null 2>&1 || true
-  fi
-}
+export TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
+export TELEGRAM_CHAT_ID="${TELEGRAM_CHAT_ID:-}"
 
 get_wat_time() {
   TZ="Africa/Lagos" date +'%Y-%m-%d %H:%M:%S WAT'
+}
+
+tg_send() {
+  progress_enabled || return 0
+  _tg sendMessage \
+    -d chat_id="${TELEGRAM_CHAT_ID}" \
+    -d parse_mode=HTML \
+    -d disable_web_page_preview=true \
+    --data-urlencode "text=$1" >/dev/null 2>&1 || true
+}
+
+tg_send_file() {
+  local FILE="$1" CAPTION="$2" SIZE
+  [ -f "${FILE}" ] || { echo "⚠️ Not found: ${FILE}"; return 1; }
+  progress_enabled || return 1
+  SIZE="$(stat -c %s "${FILE}")"
+  if [ "${SIZE}" -gt 52428800 ]; then
+    tg_send "⚠️ <code>$(basename "${FILE}")</code> is over 50 MB, not sent to Telegram."
+    return 1
+  fi
+  curl -sS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+    -F "chat_id=${TELEGRAM_CHAT_ID}" \
+    -F "caption=${CAPTION}" \
+    -F "document=@${FILE}" >/dev/null 2>&1 || true
 }
 
 # ---- Display helpers ----
@@ -81,37 +97,26 @@ section() {
   echo "====================================="
 }
 
-# ==============================================================================
-# SECURE ERROR TRAP
-# ==============================================================================
 cleanup() {
-  local exit_code=$?
-  if [ "$exit_code" -ne 0 ]; then
-    echo "❌ Script aborted with exit code ${exit_code}."
-    tg_send "🚨 *Build Failed!*
-
-📱 *Device:* \`${DEVICE}\`
-📦 *ROM:* \`${ROM_NAME}\` (Android 17)
-⚠️ *Exit Code:* \`${exit_code}\`
-⏰ *Failed at:* $(get_wat_time)"
+  local code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "❌ Script aborted with exit code ${code}."
+    progress_finish "❌ <b>Build failed</b>
+Exit code: <code>${code}</code>
+⏰ Failed at: $(get_wat_time)"
   fi
+  progress_unlisten
 }
 
-# ==============================================================================
-# STEP EXECUTION WRAPPER
-# ==============================================================================
 run_step() {
-  local step_name="$1"
+  local name="$1"
   shift
-  echo "--> Executing: ${step_name}..."
-  tg_send "▶️ *${step_name}*
-⏰ $(get_wat_time)"
+  echo "--> Executing: ${name}..."
+  progress_task "${name}"
   if ! "$@"; then
-    echo "❌ Step failed: ${step_name}"
-    tg_send "❌ *Step Failed:* ${step_name}
-⏰ $(get_wat_time)"
+    echo "❌ Step failed: ${name}"
+    progress_finish "❌ <b>Step failed:</b> $(printf '%s' "$name" | _esc)
+⏰ Failed at: $(get_wat_time)"
     exit 1
   fi
-  tg_send "✅ *${step_name}* — done
-⏰ $(get_wat_time)"
 }

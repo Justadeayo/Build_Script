@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 
 # ==============================================================================
-# keys.sh — RELEASE KEYS
+# keys.sh — RELEASE SIGNING KEYS (on disk first, encrypted gist fallback)
 # ==============================================================================
 
 ASSET_URL="https://gist.githubusercontent.com/Justadeayo/d6543288b98712e5944bb6dec36d2091/raw/4c08760bc151daccc24db8f6a576c43d02a1fa36/keys.json"
 JSON_KEY="violet"
 PRIV_DIR="vendor/lineage-priv/keys"
 KEY_FP_EXPECTED="6B:E0:C5:88:6C:C1:FD:B7:52:48:8A:4F:4A:B6:C3:C1:AA:A7:23:27:20:65:9A:2F:38:59:9B:2D:B4:5C:89:F6"
-
-KEY_SOURCE=""
-KEY_COUNT=0
+KEY_STATUS="Signing: test key"
 
 key_fingerprint() {
   openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2
@@ -23,9 +21,7 @@ own_keys_ok() {
 
 load_keys() {
   local pass tmp
-
-  pass="${KEY_PASS}"
-
+  pass="${KEY_PASS:-}"
   if [ -z "${pass}" ]; then
     echo "⚠️ No key passphrase available (KEY_PASS unset)."
     return 1
@@ -60,25 +56,21 @@ load_keys() {
 }
 
 setup_signing_keys() {
-  KEY_SOURCE=""
+  local key_source=""
   echo "--> Checking release keys..."
   if own_keys_ok; then
-    KEY_SOURCE="on disk"
+    key_source="on disk"
   elif load_keys; then
-    KEY_SOURCE="gist fallback"
+    key_source="gist fallback"
   fi
 
-  if [ -n "${KEY_SOURCE}" ]; then
+  if [ -n "${key_source}" ]; then
     printf 'PRODUCT_DEFAULT_DEV_CERTIFICATE := vendor/lineage-priv/keys/releasekey\n' > "${PRIV_DIR}/keys.mk"
-    KEY_COUNT=$(ls -1 "${PRIV_DIR}"/*.pk8 2>/dev/null | wc -l)
-    SM="Custom"
-    echo "✅ Release key verified (${KEY_SOURCE}). Building personal release-signed."
-    tg_send "🔑 *Signing:* personal release key (${KEY_SOURCE}, fingerprint verified)"
+    echo "✅ Release key verified (${key_source}). Building personal release-signed."
+    KEY_STATUS="Signing: personal release key (${key_source})"
   else
     rm -f "${PRIV_DIR}/keys.mk"
-    KEY_COUNT=0
-    SM="Default"
     echo "⚠️ No verified release key. Building with the test key."
-    tg_send "⚠️ *Release key unavailable.* Building test-signed (not dirty-flash compatible with release builds)."
+    KEY_STATUS="Signing: test key (not dirty-flash compatible with release builds)"
   fi
 }

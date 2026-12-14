@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 
 # ==============================================================================
-# deps.sh — DEPENDENCY CHECK ( warn only, no install)
+# deps.sh — DEPENDENCY CHECK (warn only, no install)
 # ==============================================================================
 
-check_and_install_deps() {
+check_deps() {
   local tool
-  for tool in "$@"; do
+  for tool in curl jq openssl git bc flex bison rsync zip unzip ssh; do
     command -v "$tool" >/dev/null 2>&1 || echo "⚠️ Warning: $tool is not installed"
   done
 
   if ! command -v repo >/dev/null 2>&1; then
-    echo "⚠️ 'repo' not found on PATH — expected to be preinstalled in the build image."
+    echo "⚠️ 'repo' not found on PATH — expected to be preinstalled in build image."
+    echo "Probably you have to pause and install it manually before continuing."
   fi
-  return 0
+
+  free -h
 }
