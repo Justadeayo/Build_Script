@@ -10,7 +10,7 @@ MANIFEST_LOCAL_REPO="https://github.com/Justadeayo/Manifest.git"
 MANIFEST_LOCAL_BRANCH="${MANIFEST_LOCAL_BRANCH:-main}"
 
 OUT_DIR="out/target/product/${DEVICE}"
-JOBS=23
+JOBS="${JOBS:-23}"
 BUILD_LOG="${PROGRESS_DIR}/build.log"
 
 compile_rom() {
