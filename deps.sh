@@ -15,5 +15,5 @@ check_deps() {
     echo "Probably you have to pause and install it manually before continuing."
   fi
 
-  free -h
+  free -h || true
 }

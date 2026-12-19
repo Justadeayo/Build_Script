@@ -2,6 +2,7 @@
 
 # ==============================================================================
 # compile.sh — BUILD PIPELINE (sync, keys, lunch, make, upload, report)
+# Sourced by the entry scripts after the other shared libs. compile_rom returns 0/1.
 # ==============================================================================
 
 REPO_MANIFEST_URL="https://github.com/DerpFest-AOSP/android_manifest"
@@ -64,9 +65,9 @@ compile_rom() {
 
 ${RESULT_LINE}"
 
-  [ "${BUILD_OK}" -eq 1 ] || exit 1
+  [ "${BUILD_OK}" -eq 1 ] || return 1
   if [ "${SKIP_UPLOAD:-0}" != "1" ] && [ -z "${ROM_LINK}" ]; then
-    exit 1
+    return 1
   fi
-  exit 0
+  return 0
 }
