@@ -3,18 +3,32 @@
 # run_with_logs.sh — runs one build entry script unchanged, saves the full log,
 # and sends it to the Telegram chat in .secrets.env when the run ends.
 #
-# Usage (from the build folder):
-#   bash run_with_logs.sh                      # runs build_derpfest.sh
-#   bash run_with_logs.sh build.sh             # runs build.sh
-#   bash run_with_logs.sh builds.sh            # runs builds.sh (both trees)
+# Usage (from the build folder, with .secrets.env in it):
+#   bash run_with_logs.sh                      # build_derpfest.sh
+#   bash run_with_logs.sh build.sh             # build.sh
+#   bash run_with_logs.sh builds.sh            # builds.sh (both trees)
+# Or without saving anything first:
+#   curl -sLS RAW/run_with_logs.sh | bash -s -- builds.sh
+# The target is downloaded from the repo if it is not in this folder.
 # ==============================================================================
 
 TARGET="${1:-build_derpfest.sh}"
+RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/main}"
 BUILD_SCRIPT="${BUILD_SCRIPT:-$(pwd)/${TARGET}}"
 LOG_FILE="$(pwd)/build-$(date +%Y%m%d-%H%M%S).log"
 SPLIT_SIZE=45M   # Telegram bot uploads are capped at 50 MB per file
 
-[ -f "${BUILD_SCRIPT}" ] || { echo "❌ Build script not found: ${BUILD_SCRIPT}"; exit 2; }
+case "${TARGET}" in
+  build.sh|builds.sh|build_derpfest.sh) ;;
+  *) echo "❌ Unknown target '${TARGET}'. Use build.sh, builds.sh or build_derpfest.sh."; exit 2 ;;
+esac
+
+# Fetch the target from the repo if it isn't in this folder yet
+if [ ! -f "${BUILD_SCRIPT}" ]; then
+  echo "--> ${TARGET} not found here, downloading from the repo..."
+  curl -fsSL -o "${BUILD_SCRIPT}" "${RAW_BASE}/${TARGET}" \
+    || { echo "❌ Could not download ${TARGET}."; exit 2; }
+fi
 
 # Load Telegram credentials (TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID)
 if [ -f "$(pwd)/.secrets.env" ]; then

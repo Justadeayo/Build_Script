@@ -1,7 +1,7 @@
+#!/usr/bin/env bash
 # ==============================================================================
 # build_derpfest.sh — ENTRY: one ROM build (sync, keys, lunch, make, upload)
 # ==============================================================================
-#!/usr/bin/env bash
 set -o pipefail
 
 export TZ="Africa/Lagos"
@@ -33,7 +33,6 @@ fetch_lib "progress.sh"
 fetch_lib "keys.sh"
 fetch_lib "upload.sh"
 fetch_lib "compile.sh"
-
 
 # ---- RUN ----
 check_deps
