@@ -127,19 +127,21 @@ progress_start() {
   rm -f "$PROGRESS_DIR/final" "$PROGRESS_DIR/msg_id"
   printf '%s-%s\n' "${GITHUB_RUN_ID:-$(date +%s)}" "${GITHUB_RUN_ATTEMPT:-1}" > "$PROGRESS_DIR/run_id"
   local resp banner
+  resp=""
   banner=$(banner_file 2>/dev/null || true)
   if [ -n "$banner" ]; then
-    echo photo > "$PROGRESS_DIR/mode"
+    echo "progress: banner $banner, sending as photo" >&2
     resp=$(_tg sendPhoto \
       -d chat_id="${TELEGRAM_CHAT_ID}" \
       -d parse_mode=HTML \
       -F photo=@"$banner" \
       --form-string caption="$(progress_render)" \
-      --form-string reply_markup="$(_keyboard "$(cat "$PROGRESS_DIR/run_id")")") || {
-        echo "warning: progress message not sent" >&2
-        return 0
-      }
+      --form-string reply_markup="$(_keyboard "$(cat "$PROGRESS_DIR/run_id")")") && echo photo > "$PROGRESS_DIR/mode" \
+      || { echo "progress: photo send failed, falling back to text" >&2; resp=""; }
   else
+    echo "progress: no banner for ${ROM_NAME:-?}-${DEVICE:-?}, sending text" >&2
+  fi
+  if [ -z "$resp" ]; then
     echo text > "$PROGRESS_DIR/mode"
     resp=$(_tg sendMessage \
       -d chat_id="${TELEGRAM_CHAT_ID}" \
