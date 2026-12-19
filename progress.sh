@@ -7,6 +7,26 @@ progress_enabled() {
   [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]
 }
 
+# Banner: assets/banners/<rom>-<device>.jpg in the repo (e.g. derpfest-violet.jpg).
+# Downloaded to LIB_DIR on first use. When present, the progress message is a photo
+# and the status text is its caption. Missing banner -> plain text message.
+_banner_url() {
+  local name
+  name="$(printf '%s' "${ROM_NAME:-DerpFest}" | tr '[:upper:]' '[:lower:]')-${DEVICE:-violet}.jpg"
+  echo "${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/main}/assets/banners/${name}"
+}
+
+banner_file() {
+  local url dest
+  url="$(_banner_url)"
+  dest="${LIB_DIR:-/tmp/build-libs}/$(basename "$url")"
+  if [ ! -s "$dest" ]; then
+    mkdir -p "$(dirname "$dest")"
+    curl -fsSL -o "$dest" "$url" 2>/dev/null || { rm -f "$dest"; return 1; }
+  fi
+  echo "$dest"
+}
+
 _tg() {
   local method=$1; shift
   curl -sf --max-time 40 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN:-}/${method}" "$@"
@@ -78,13 +98,22 @@ progress_push() {
     kb=$(_keyboard "$run")
   fi
   text=$(progress_render)
-  _tg editMessageText \
-    -d chat_id="${TELEGRAM_CHAT_ID}" \
-    -d message_id="$id" \
-    -d parse_mode=HTML \
-    -d disable_web_page_preview=true \
-    --data-urlencode "text=${text}" \
-    --data-urlencode "reply_markup=${kb}" >/dev/null 2>&1 || true
+  if [ "$(cat "$PROGRESS_DIR/mode" 2>/dev/null)" = "photo" ]; then
+    _tg editMessageCaption \
+      --form-string chat_id="${TELEGRAM_CHAT_ID}" \
+      --form-string message_id="$id" \
+      --form-string parse_mode=HTML \
+      --form-string caption="${text}" \
+      --form-string reply_markup="${kb}" >/dev/null 2>&1 || true
+  else
+    _tg editMessageText \
+      -d chat_id="${TELEGRAM_CHAT_ID}" \
+      -d message_id="$id" \
+      -d parse_mode=HTML \
+      -d disable_web_page_preview=true \
+      --data-urlencode "text=${text}" \
+      --data-urlencode "reply_markup=${kb}" >/dev/null 2>&1 || true
+  fi
 }
 
 progress_start() {
@@ -97,16 +126,31 @@ progress_start() {
   date +%s > "$PROGRESS_DIR/started"
   rm -f "$PROGRESS_DIR/final" "$PROGRESS_DIR/msg_id"
   printf '%s-%s\n' "${GITHUB_RUN_ID:-$(date +%s)}" "${GITHUB_RUN_ATTEMPT:-1}" > "$PROGRESS_DIR/run_id"
-  local resp
-  resp=$(_tg sendMessage \
-    -d chat_id="${TELEGRAM_CHAT_ID}" \
-    -d parse_mode=HTML \
-    -d disable_web_page_preview=true \
-    --data-urlencode "text=$(progress_render)" \
-    --data-urlencode "reply_markup=$(_keyboard "$(cat "$PROGRESS_DIR/run_id")")") || {
-      echo "warning: progress message not sent" >&2
-      return 0
-    }
+  local resp banner
+  banner=$(banner_file 2>/dev/null || true)
+  if [ -n "$banner" ]; then
+    echo photo > "$PROGRESS_DIR/mode"
+    resp=$(_tg sendPhoto \
+      -d chat_id="${TELEGRAM_CHAT_ID}" \
+      -d parse_mode=HTML \
+      -F photo=@"$banner" \
+      --form-string caption="$(progress_render)" \
+      --form-string reply_markup="$(_keyboard "$(cat "$PROGRESS_DIR/run_id")")") || {
+        echo "warning: progress message not sent" >&2
+        return 0
+      }
+  else
+    echo text > "$PROGRESS_DIR/mode"
+    resp=$(_tg sendMessage \
+      -d chat_id="${TELEGRAM_CHAT_ID}" \
+      -d parse_mode=HTML \
+      -d disable_web_page_preview=true \
+      --data-urlencode "text=$(progress_render)" \
+      --data-urlencode "reply_markup=$(_keyboard "$(cat "$PROGRESS_DIR/run_id")")") || {
+        echo "warning: progress message not sent" >&2
+        return 0
+      }
+  fi
   jq -r '.result.message_id' <<<"$resp" > "$PROGRESS_DIR/msg_id"
   progress_listen
 }
