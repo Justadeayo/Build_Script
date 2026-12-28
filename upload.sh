@@ -7,6 +7,7 @@
 SF_USER="${SF_USER:-justus-26}"
 SF_PROJECT="${SF_PROJECT:-derp-violet}"
 SF_RECOVERY_DIR="${SF_RECOVERY_DIR:-recovery-derp}"
+SF_ROM_DIR="${SF_ROM_DIR:-}"
 SF_KEY="${SF_KEY:-$(pwd)/.ssh/sourceforge_ed25519}"
 
 sf_upload() {
@@ -77,7 +78,7 @@ upload_artifacts() {
     progress_task "Uploading ROM to SourceForge"
     ROM_SIZE="$(du -h "${ROM_ZIP}" | cut -f1)"
     ROM_SHA="$(sha256sum "${ROM_ZIP}" | cut -d' ' -f1)"
-    ROM_LINK="$(sf_upload "${ROM_ZIP}" "" || true)"
+    ROM_LINK="$(sf_upload "${ROM_ZIP}" "${SF_ROM_DIR}" || true)"
     if [ -n "${ROM_LINK}" ]; then
       update_ota_json "${ROM_ZIP}" "${ROM_LINK}"
       tg_send_file "${OUT_DIR}/${DEVICE}.json" "OTA json"
