@@ -7,15 +7,14 @@ progress_enabled() {
   [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]
 }
 
-# Banner: assets/banners/<rom>-<device>.jpg in the repo (e.g. derpfest-violet.jpg).
-# Downloaded to LIB_DIR on first use. When present, the progress message is a photo
-# and the status text is its caption. Missing banner -> plain text message.
+# Banner: assets/banners/<rom>-<device>.jpg in the repo (e.g. bliss-violet.jpg).
+# Downloaded to LIB_DIR on first use. When present, the progress message is a photo and the status text is its caption. Missing banner -> plain text message.
 _banner_url() {
   local name
-  name="$(printf '%s' "${ROM_NAME:-DerpFest}" | tr '[:upper:]' '[:lower:]')-${DEVICE:-violet}.jpg"
-  echo "${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/main}/assets/banners/${name}"
+  name="$(printf '%s' "${ROM_NAME:-Bliss}" | tr '[:upper:]' '[:lower:]')-${DEVICE:-violet}.jpg"
+  echo "${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/bliss}/assets/banners/${name}"
 }
-
+=
 banner_file() {
   local url dest
   url="$(_banner_url)"

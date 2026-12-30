@@ -5,8 +5,8 @@
 # ==============================================================================
 
 SF_USER="${SF_USER:-justus-26}"
-SF_PROJECT="${SF_PROJECT:-derp-violet}"
-SF_RECOVERY_DIR="${SF_RECOVERY_DIR:-recovery-derp}"
+SF_PROJECT="${SF_PROJECT:-bliss-violet}"
+SF_RECOVERY_DIR="${SF_RECOVERY_DIR:-recovery}"
 SF_ROM_DIR="${SF_ROM_DIR:-}"
 SF_KEY="${SF_KEY:-$(pwd)/.ssh/sourceforge_ed25519}"
 
@@ -62,7 +62,7 @@ gofile_upload() {
 
 # Sets RESULT_LINE, ROM_LINK, ROM_SHA, ROM_SIZE, RECOVERY_LINK, GOFILE_LINK for the final report.
 upload_artifacts() {
-  ROM_ZIP="$(ls -t "${OUT_DIR}"/DerpFest-*.zip 2>/dev/null | head -1)"
+  ROM_ZIP="$(ls -t "${OUT_DIR}"/Bliss-*-"${ROM_VARIANT:-vanilla}"-*.zip 2>/dev/null | head -1)"
   ROM_LINK=""
   GOFILE_LINK=""
   ROM_SHA=""
@@ -79,14 +79,14 @@ upload_artifacts() {
     ROM_SIZE="$(du -h "${ROM_ZIP}" | cut -f1)"
     ROM_SHA="$(sha256sum "${ROM_ZIP}" | cut -d' ' -f1)"
     ROM_LINK="$(sf_upload "${ROM_ZIP}" "${SF_ROM_DIR}" || true)"
-    if [ -n "${ROM_LINK}" ]; then
+    if [ -n "${ROM_LINK}" ] && [ "${ROM_VARIANT:-vanilla}" = "vanilla" ]; then
       update_ota_json "${ROM_ZIP}" "${ROM_LINK}"
       tg_send_file "${OUT_DIR}/${DEVICE}.json" "OTA json"
     fi
 
-    if [ -f "${OUT_DIR}/recovery.img" ]; then
+    if [ -f "${OUT_DIR}/recovery.img" ] && [ "${ROM_VARIANT:-vanilla}" = "vanilla" ]; then
       progress_task "Uploading recovery image"
-      REC_FILE="${OUT_DIR}/derp-recovery-$(date +%Y%m%d).img"
+      REC_FILE="${OUT_DIR}/bliss-recovery-$(date +%Y%m%d).img"
       cp "${OUT_DIR}/recovery.img" "${REC_FILE}"
       RECOVERY_LINK="$(sf_upload "${REC_FILE}" "${SF_RECOVERY_DIR}" || true)"
       rm -f "${REC_FILE}"

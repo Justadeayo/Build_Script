@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# build.sh — ENTRY: same build as build_derpfest.sh, kept for existing callers
+# build.sh — ENTRY: the Bliss build (vanilla and gapps), the main entry point
 # ==============================================================================
 set -o pipefail
 
 export TZ="Africa/Lagos"
 
 # ---- CONFIG ----
-export ROM_NAME="${ROM_NAME:-DerpFest}"
+export ROM_NAME="${ROM_NAME:-Bliss}"
 export DEVICE="${DEVICE:-violet}"
 export BUILD_TYPE="${BUILD_TYPE:-user}"
 export PROGRESS_DIR="${PROGRESS_DIR:-$HOME/progress}"
 
 # ---- SHARED LIBS — fetched from the repo at runtime, sourced in order ----
-RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/main}"
+RAW_BASE="${RAW_BASE:-https://raw.githubusercontent.com/Justadeayo/build_script/refs/heads/bliss}"
 LIB_DIR="${LIB_DIR:-/tmp/build-libs}"
 mkdir -p "${LIB_DIR}"
 
